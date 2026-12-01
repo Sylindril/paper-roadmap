@@ -14,9 +14,10 @@ import {
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, dayLabel, todayISO } from '../lib/dates';
-import { addLinks, ensureDay, moveItems, patchDay, removeDay, rollover, useData, useSync } from '../lib/store';
+import { addLinks, ensureDay, moveItems, patchDay, removeDay, rescheduleDay, rollover, toast, useData, useSync } from '../lib/store';
 import type { Data, Day, Item } from '../lib/types';
 import { Card, SortableCard } from './Card';
+import { DatePick } from './DatePick';
 import { Arrow, Close, Plus } from './icons';
 
 const BACKLOG = 'backlog';
@@ -113,6 +114,22 @@ export function Roadmap() {
     setDragIds(null);
   };
 
+  // "Part 2/3" labels for papers split across days.
+  const partLabels = useMemo(() => {
+    const groups: Record<string, Item[]> = {};
+    for (const it of Object.values(data.items)) {
+      if (it.deleted) continue;
+      const root = it.groupId ?? it.id;
+      if (it.groupId || Object.values(data.items).some((x) => x.groupId === it.id && !x.deleted)) (groups[root] ??= []).push(it);
+    }
+    const out: Record<string, string> = {};
+    for (const g of Object.values(groups)) {
+      g.sort((a, b) => (a.groupId ? a.part ?? 0 : 0) - (b.groupId ? b.part ?? 0 : 0));
+      g.forEach((it, i) => (out[it.id] = `Part ${i + 1}/${g.length}`));
+    }
+    return out;
+  }, [data.items]);
+
   const scroller = useRef<HTMLDivElement>(null);
   // Make sure "Today" is on screen on first paint.
   useEffect(() => {
@@ -153,22 +170,35 @@ export function Roadmap() {
             return (
               <div className={c.id === BACKLOG ? 'flow-step pinned' : 'flow-step'} key={c.id}>
                 {i > 0 && <FlowArrow dashed={i === 1} />}
-                <DayColumn col={c} items={items} today={today} connected={connected} flags={data.flags} />
+                <DayColumn col={c} items={items} today={today} connected={connected} flags={data.flags} partLabels={partLabels} />
               </div>
             );
           })}
           <div className="flow-step">
             <FlowArrow dashed />
-            <button className="add-day" onClick={() => ensureDay(nextDate)}>
-              <Plus width={20} height={20} />
-              <span>Plan {dayLabel(nextDate).title === 'Today' || dayLabel(nextDate).title === 'Tomorrow' ? dayLabel(nextDate).title.toLowerCase() : dayLabel(nextDate).title}</span>
-              <small>{dayLabel(nextDate).sub}</small>
-            </button>
+            <div className="add-day-wrap">
+              <button className="add-day" onClick={() => ensureDay(nextDate)}>
+                <Plus width={20} height={20} />
+                <span>Plan {dayLabel(nextDate).title === 'Today' || dayLabel(nextDate).title === 'Tomorrow' ? dayLabel(nextDate).title.toLowerCase() : dayLabel(nextDate).title}</span>
+                <small>{dayLabel(nextDate).sub}</small>
+              </button>
+              <DatePick
+                className="pick-day"
+                value={nextDate}
+                title="Plan any date"
+                onChange={(d) => {
+                  ensureDay(d);
+                  if (d < today) toast('Past days only show up while they still have unfinished cards', 'info');
+                }}
+              >
+                or pick a date…
+              </DatePick>
+            </div>
           </div>
         </div>
       </div>
       <DragOverlay dropAnimation={{ duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' }}>
-        {activeItem ? <Card item={activeItem} flags={data.flags[activeItem.id]} connected={connected} overlay /> : null}
+        {activeItem ? <Card item={activeItem} partLabel={partLabels[activeItem.id]} flags={data.flags[activeItem.id]} connected={connected} overlay /> : null}
       </DragOverlay>
     </DndContext>
   );
@@ -185,7 +215,7 @@ function FlowArrow({ dashed }: { dashed?: boolean }) {
   );
 }
 
-function DayColumn({ col, items, today, connected, flags }: { col: Column; items: Item[]; today: string; connected: boolean; flags: Data['flags'] }) {
+function DayColumn({ col, items, today, connected, flags, partLabels }: { col: Column; items: Item[]; today: string; connected: boolean; flags: Data['flags']; partLabels: Record<string, string> }) {
   const { setNodeRef, isOver } = useDroppable({ id: col.id });
   const [nativeOver, setNativeOver] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -222,17 +252,19 @@ function DayColumn({ col, items, today, connected, flags }: { col: Column; items
           {day ? (
             <>
               <h3>{label!.title}</h3>
-              <span className="col-date">{label!.sub}</span>
+              <DatePick className="col-date" value={day.date} onChange={(d) => rescheduleDay(day.id, d)} title="Change this day’s date (moves its cards)">
+                {label!.sub}
+              </DatePick>
             </>
           ) : (
             <>
-              <h3>Backlog</h3>
-              <span className="col-date">unscheduled</span>
+              <h3>Unsorted pile</h3>
+              <span className="col-date">sort later</span>
             </>
           )}
           <span className="col-count">{items.length}</span>
           {day && !isToday && (
-            <button className="icon-btn col-x" title="Remove this day (cards go back to Backlog)" onClick={() => removeDay(day.id)}>
+            <button className="icon-btn col-x" title="Remove this day (cards go back to the unsorted pile)" onClick={() => removeDay(day.id)}>
               <Close width={14} height={14} />
             </button>
           )}
@@ -267,10 +299,10 @@ function DayColumn({ col, items, today, connected, flags }: { col: Column; items
       <SortableContext id={col.id} items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
         <div className="col-list" ref={setNodeRef}>
           {items.map((it) => (
-            <SortableCard key={it.id} item={it} flags={flags[it.id]} connected={connected} />
+            <SortableCard key={it.id} item={it} partLabel={partLabels[it.id]} flags={flags[it.id]} connected={connected} />
           ))}
           {!items.length && (
-            <div className="empty">{day ? 'Drag cards here or drop a link' : 'Paste links anywhere — they land here until you schedule them'}</div>
+            <div className="empty">{day ? 'Drag cards here or drop a link' : 'Throw anything in here — paste links, sort them onto days whenever'}</div>
           )}
         </div>
       </SortableContext>

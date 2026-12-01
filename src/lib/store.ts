@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { call, fetchPreview, getConn } from './api';
-import { dayIdOf, todayISO } from './dates';
+import { addDays, dayIdOf, todayISO } from './dates';
 import { arxivIdOf, detectKind, extractUrls, fallbackTitle, linkKey } from './links';
 import type { Data, Day, Effect, Flags, Item, Status } from './types';
 
@@ -160,7 +160,106 @@ function nextOrder(dayId: string | null): number {
 
 export function findByUrl(url: string): Item | undefined {
   const k = linkKey(url);
-  return Object.values(dataStore.get().items).find((i) => !i.deleted && linkKey(i.url) === k);
+  return Object.values(dataStore.get().items).find((i) => !i.deleted && !i.groupId && linkKey(i.url) === k);
+}
+
+/* ───────────── split reading (one paper over several days) ───────────── */
+
+/** The original card plus its extra parts, in part order. */
+export function groupOf(id: string, d: Data = dataStore.get()): Item[] {
+  const it = d.items[id];
+  if (!it) return [];
+  const rootId = it.groupId ?? it.id;
+  const root = d.items[rootId];
+  const kids = Object.values(d.items).filter((i) => i.groupId === rootId && !i.deleted);
+  if (!root || !kids.length) return [it];
+  return [root, ...kids.sort((a, b) => (a.part ?? 0) - (b.part ?? 0))];
+}
+
+/** Finished reads for the Completed tab: one entry per paper; split papers only once every part is done. */
+export function finishedItems(items: Data['items']): Item[] {
+  const open = new Set<string>();
+  for (const i of Object.values(items)) if (!i.deleted && i.groupId && i.status !== 'done') open.add(i.groupId);
+  return Object.values(items).filter((i) => !i.deleted && !i.groupId && i.status === 'done' && !open.has(i.id));
+}
+
+function groupStatus(items: Item[]): Status {
+  if (items.every((i) => i.status === 'done')) return 'done';
+  if (items.some((i) => i.status !== 'queued')) return 'reading';
+  return 'queued';
+}
+
+/** Turn one card into n linked part cards on consecutive days (starting from its day, or today). */
+export function splitItem(id: string, n: number) {
+  const d = dataStore.get();
+  const root = d.items[id];
+  if (!root || root.groupId || groupOf(id).length > 1) return;
+  const t = todayISO();
+  const start = root.dayId && root.dayId.slice(2) > t ? root.dayId.slice(2) : t;
+  const now = Date.now();
+  const rootDay = ensureDay(start);
+  const parts: Item[] = [{ ...root, part: 1, dayId: rootDay, order: root.dayId === rootDay ? root.order : nextOrder(rootDay), updatedAt: now }];
+  for (let k = 2; k <= n; k++) {
+    const dayId = ensureDay(addDays(start, k - 1));
+    parts.push({
+      ...root,
+      id: uid('i'),
+      groupId: root.id,
+      part: k,
+      partNote: '',
+      status: 'queued',
+      startedAt: undefined,
+      doneAt: undefined,
+      dayId,
+      order: nextOrder(dayId),
+      addedAt: now,
+      updatedAt: now,
+    });
+  }
+  putItems(parts);
+  toast(`Split into ${n} parts across ${n} days — drag them anywhere`, 'ok', { label: 'Undo', run: () => mergeParts(root.id) });
+}
+
+/** Add one more part, the day after the last part. */
+export function addPart(id: string) {
+  const g = groupOf(id);
+  const root = g[0];
+  if (!root) return;
+  if (g.length === 1) return splitItem(root.id, 2);
+  const last = g[g.length - 1];
+  const t = todayISO();
+  const after = last.dayId && last.dayId.slice(2) >= t ? addDays(last.dayId.slice(2), 1) : t;
+  const dayId = ensureDay(after);
+  const now = Date.now();
+  putItems([
+    {
+      ...root,
+      id: uid('i'),
+      groupId: root.id,
+      part: (last.part ?? g.length) + 1,
+      partNote: '',
+      status: 'queued',
+      startedAt: undefined,
+      doneAt: undefined,
+      dayId,
+      order: nextOrder(dayId),
+      addedAt: now,
+      updatedAt: now,
+    },
+  ]);
+}
+
+/** Collapse the parts back into a single card. */
+export function mergeParts(id: string) {
+  const g = groupOf(id);
+  if (g.length < 2) return;
+  const [root, ...kids] = g;
+  const now = Date.now();
+  const allDone = g.every((i) => i.status === 'done');
+  putItems([
+    { ...root, part: undefined, partNote: undefined, status: allDone ? 'done' : root.status === 'done' ? 'reading' : root.status, updatedAt: now },
+    ...kids.map((k) => ({ ...k, deleted: true, updatedAt: now })),
+  ]);
 }
 
 /** Add every link found in `text` to a day (or the Backlog when dayId is null). */
@@ -248,6 +347,8 @@ export function moveTo(id: string, dayId: string | null) {
 export function setStatus(id: string, status: Status) {
   const cur = dataStore.get().items[id];
   if (!cur || cur.status === status) return;
+  const group = groupOf(id);
+  if (group.length > 1) return setPartStatus(cur, group, status);
   const now = Date.now();
   const patch: Partial<Item> = { status };
   let fx: Effect | null = null;
@@ -272,11 +373,43 @@ export function setStatus(id: string, status: Status) {
   if (fx) enqueueEffect(id, fx);
 }
 
+/** For split items: the part changes on its own; alphaXiv / the doc follow the paper as a whole. */
+function setPartStatus(cur: Item, group: Item[], status: Status) {
+  const now = Date.now();
+  const before = groupStatus(group);
+  const patch: Partial<Item> = { status };
+  if (status === 'reading') patch.startedAt = cur.startedAt ?? now;
+  if (status === 'done') {
+    patch.doneAt = now;
+    patch.startedAt = cur.startedAt ?? now;
+  } else patch.doneAt = undefined;
+  if (cur.status === 'done' && status !== 'done') {
+    const today = ensureDay(todayISO());
+    patch.dayId = today;
+    patch.order = nextOrder(today);
+  }
+  patchItem(cur.id, patch);
+  const after = groupStatus(group.map((g) => (g.id === cur.id ? { ...g, status } : g)));
+  const rootId = group[0].id;
+  if (before === after) return;
+  // The paper counts as finished when its last part is.
+  if (after === 'done' && cur.id !== rootId) patchItem(rootId, { doneAt: now });
+  if (after === 'done') enqueueEffect(rootId, 'done');
+  else if (before === 'done') enqueueEffect(rootId, 'undone');
+  else if (after === 'reading') enqueueEffect(rootId, 'reading');
+}
+
 export function deleteItem(id: string) {
   const cur = dataStore.get().items[id];
   if (!cur) return;
-  patchItem(id, { deleted: true });
-  toast(`Removed “${cur.title}”`, 'info', { label: 'Undo', run: () => patchItem(id, { deleted: false }) });
+  // Removing the original card removes all of its parts.
+  const ids = !cur.groupId ? groupOf(id).map((i) => i.id) : [id];
+  const d = dataStore.get();
+  putItems(ids.map((x) => ({ ...d.items[x], deleted: true, updatedAt: Date.now() })));
+  toast(`Removed “${cur.title}”`, 'info', {
+    label: 'Undo',
+    run: () => putItems(ids.map((x) => ({ ...dataStore.get().items[x], deleted: false, updatedAt: Date.now() }))),
+  });
 }
 
 export function rollover(fromDayId: string) {
@@ -293,25 +426,36 @@ export function rollover(fromDayId: string) {
   }
 }
 
-export function importEntries(entries: { url: string; title: string; kind: 'paper' | 'blog' | null }[]): number {
+export interface ImportEntry {
+  url: string;
+  title?: string;
+  kind?: 'paper' | 'blog' | null;
+  /** YYYY-MM-DD you finished it, if known */
+  date?: string;
+}
+
+/** Adds already-read links straight into Completed. Doesn't touch alphaXiv or the doc. */
+export function importEntries(entries: ImportEntry[]): number {
   const now = Date.now();
   const fresh: Item[] = [];
   for (const e of entries) {
-    if (findByUrl(e.url)) continue;
+    if (!e?.url || findByUrl(e.url) || fresh.some((f) => linkKey(f.url) === linkKey(e.url))) continue;
     const arxivId = arxivIdOf(e.url);
+    const doneAt = e.date ? atDate(now, e.date) : now;
     fresh.push({
       id: uid('i'),
       url: e.url,
       kind: e.kind ?? detectKind(e.url),
       arxivId,
       title: e.title || fallbackTitle(e.url),
-      titleEdited: !!e.title,
+      // papers get their full arXiv title from the preview; your own wording is kept for blogs
+      titleEdited: !!e.title && !arxivId,
       status: 'done',
       dayId: null,
       order: 0,
-      addedAt: now,
-      doneAt: now,
-      imported: true,
+      addedAt: doneAt,
+      doneAt,
+      imported: !e.date,
       updatedAt: now,
     });
   }
@@ -320,6 +464,47 @@ export function importEntries(entries: { url: string; title: string; kind: 'pape
     fresh.forEach((f) => void loadPreview(f.id));
   }
   return fresh.length;
+}
+
+/** Same time of day as `ts`, moved onto `date` (YYYY-MM-DD). */
+function atDate(ts: number, date: string): number {
+  const [y, m, d] = date.split('-').map(Number);
+  const t = new Date(ts);
+  t.setFullYear(y, m - 1, d);
+  return t.getTime();
+}
+
+/** Change when you finished something. */
+export function setDoneDate(id: string, date: string) {
+  const cur = dataStore.get().items[id];
+  if (!cur) return;
+  patchItem(id, { doneAt: atDate(cur.doneAt ?? Date.now(), date), imported: false });
+}
+
+/** Move a whole day pile (cards, goal, finished ones too) to another date. */
+export function rescheduleDay(fromId: string, newDate: string) {
+  const d = dataStore.get();
+  const from = d.days[fromId];
+  const toId = dayIdOf(newDate);
+  if (!from || toId === fromId) return;
+  const now = Date.now();
+  const target = d.days[toId];
+  const targetLive = target && !target.deleted;
+  const days: Day[] = [
+    { id: toId, date: newDate, goal: targetLive && target.goal ? target.goal : from.goal, updatedAt: now },
+    { ...from, deleted: true, updatedAt: now },
+  ];
+  // Keep an (empty) Today column around if Today itself was moved.
+  if (from.date === todayISO()) days[1] = { ...from, goal: '', deleted: false, updatedAt: now };
+  putDays(days);
+  let order = nextOrder(toId);
+  const moved = Object.values(d.items)
+    .filter((i) => i.dayId === fromId && !i.deleted)
+    .sort((a, b) => a.order - b.order)
+    .map((i) => ({ ...i, dayId: toId, order: order++, updatedAt: now }));
+  if (moved.length) putItems(moved);
+  const label = new Date(atDate(now, newDate)).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  toast(targetLive ? `Merged into ${label}` : `Moved to ${label}`, 'ok', undefined, 2200);
 }
 
 /* ───────────── sync engine ───────────── */
@@ -390,7 +575,7 @@ export async function syncNow(): Promise<void> {
     dataStore.set(merged);
     save(LS_DATA, merged);
     save(LS_DIRTY, dirty);
-    setSync({ mode: 'idle', lastSync: Date.now(), error: undefined, docUrl: r.doc?.url, backendVersion: r.version });
+    setSync({ mode: 'idle', lastSync: Date.now(), error: undefined, docUrl: r.doc?.url ?? syncStore.get().docUrl, backendVersion: r.version });
   } catch (e) {
     setSync({ mode: 'error', error: (e as Error).message });
   } finally {
@@ -428,10 +613,11 @@ function enqueueEffect(itemId: string, effect: Effect) {
 }
 
 export function retryEffect(itemId: string) {
-  const it = dataStore.get().items[itemId];
-  if (!it) return;
-  const fx: Effect = it.status === 'done' ? 'done' : it.status === 'reading' ? 'reading' : 'added';
-  enqueueEffect(itemId, fx);
+  const group = groupOf(itemId);
+  if (!group.length) return;
+  const st = groupStatus(group);
+  const fx: Effect = st === 'done' ? 'done' : st === 'reading' ? 'reading' : 'added';
+  enqueueEffect(group[0].id, fx);
 }
 
 function setFlags(itemId: string, flags: Flags) {
@@ -493,7 +679,14 @@ async function runEffects() {
 
 /* ───────────── boot ───────────── */
 
+/** Link to your notes doc (the backend fills this in automatically once connected). */
+export function setDocUrl(url: string | undefined) {
+  setSync({ docUrl: url || undefined });
+}
+
 export function boot() {
+  // Ask the browser not to evict our storage — your roadmap lives here until a backend is connected.
+  void navigator.storage?.persist?.().catch(() => undefined);
   ensureDay(todayISO());
   setSync({ mode: getConn() ? 'idle' : 'local', pending: fxQueue.length });
   if (getConn()) void syncNow();

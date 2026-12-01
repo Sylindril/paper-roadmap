@@ -1518,3 +1518,214 @@ button.inline {
     display: none;
   }
 }
+
+/* ───────── dates ───────── */
+
+.datepick {
+  position: relative;
+  display: inline-flex;
+}
+.datepick > input {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+  padding: 0;
+}
+.datepick > button {
+  border: 0;
+  background: transparent;
+  padding: 1px 5px;
+  margin: -1px -5px;
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+}
+.datepick > button:hover {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.col-date.datepick > button {
+  cursor: pointer;
+}
+.add-day-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.pick-day > button {
+  font-size: 12.5px;
+  color: var(--text-3);
+  padding: 4px 8px;
+  margin: 0;
+}
+.pick-day > button:hover {
+  color: var(--accent);
+}
+.menu .datepick {
+  display: flex;
+}
+.menu .datepick > button {
+  flex: 1;
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: none;
+}
+.menu .datepick > button:hover {
+  background: var(--surface-2);
+}
+.menu-split {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  font-size: 13px;
+}
+.menu-split > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+  margin-right: 4px;
+}
+.menu .menu-split button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  justify-content: center;
+  border: 1px solid var(--border);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.menu .menu-split button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.done-date > button {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.done-date.unset > button {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ───────── split parts ───────── */
+
+.part-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.part-badge {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: var(--paper);
+  background: var(--paper-soft);
+  font-variant-numeric: tabular-nums;
+}
+.kind-blog .part-badge {
+  color: var(--blog);
+  background: var(--blog-soft);
+}
+.part-note {
+  flex: 1;
+  min-width: 0;
+  border: 1px dashed transparent;
+  background: transparent;
+  border-radius: 6px;
+  padding: 1px 5px;
+  font-size: 12px;
+  color: var(--text-2);
+  outline: 0;
+}
+.part-note::placeholder {
+  color: var(--text-3);
+  font-style: italic;
+}
+.card:hover .part-note {
+  border-color: var(--border-strong);
+}
+.part-note:focus {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* ───────── import ───────── */
+
+.import-text {
+  width: 100%;
+  min-height: 110px;
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 9px 11px;
+  font: 12.5px/1.45 ui-monospace, 'Cascadia Code', Consolas, monospace;
+  color: var(--text);
+  resize: vertical;
+  outline: 0;
+}
+.import-text:focus {
+  border-color: var(--accent);
+}
+.import-review {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.modal label.import-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-weight: 500;
+  color: var(--text);
+}
+.import-row:hover {
+  background: var(--surface-2);
+}
+.import-row.dup {
+  opacity: 0.5;
+}
+.import-row .chip.blog {
+  background: var(--blog-soft);
+  color: var(--blog);
+}
+.import-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.small-inline {
+  font-size: 12px;
+}
+.import-review > .primary {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+.done-row {
+  cursor: pointer;
+}

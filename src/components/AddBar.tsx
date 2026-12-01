@@ -18,7 +18,7 @@ export const AddBar = forwardRef<HTMLInputElement, Props>(function AddBar({ dest
 
   const options = useMemo(() => {
     const opts: { id: Dest; label: string }[] = [
-      { id: null, label: 'Backlog' },
+      { id: null, label: 'Unsorted pile' },
       { id: dayIdOf(t), label: 'Today' },
       { id: dayIdOf(addDays(t, 1)), label: 'Tomorrow' },
     ];

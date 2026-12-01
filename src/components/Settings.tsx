@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import backendScript from '../../backend/Code.gs?raw';
 import { call, connectLink, getConn, setConn } from '../lib/api';
-import { connectionChanged, getData, importEntries, syncNow, toast, useSync } from '../lib/store';
+import { parseNotesText } from '../lib/links';
+import { connectionChanged, findByUrl, getData, importEntries, setDocUrl, syncNow, toast, useSync, type ImportEntry } from '../lib/store';
 import { Close } from './icons';
 
 export const EXPECTED_BACKEND = Number(/BACKEND_VERSION = (\d+)/.exec(backendScript)?.[1] ?? 1);
@@ -163,20 +164,35 @@ export function Settings({ onClose }: { onClose: () => void }) {
         </section>
 
         <section>
+          <h3>Notes doc</h3>
+          <label>
+            Link to your reading-notes Google Doc (for the “Notes” button; filled in automatically once the backend is connected)
+            <input
+              defaultValue={sync.docUrl ?? ''}
+              placeholder="https://docs.google.com/document/d/…"
+              spellCheck={false}
+              onBlur={(e) => {
+                const v = e.target.value.trim();
+                if (v === (sync.docUrl ?? '')) return;
+                if (v && !v.startsWith('https://docs.google.com/')) return toast('That isn’t a Google Docs link', 'err');
+                setDocUrl(v);
+                toast(v ? 'Notes doc linked' : 'Notes doc link removed', 'ok', undefined, 1800);
+              }}
+            />
+          </label>
+        </section>
+
+        <ImportPanel
+          fromBackend={
+            conn
+              ? async () => (await call<{ entries: ImportEntry[] }>('importDoc')).entries
+              : undefined
+          }
+        />
+
+        <section>
           <h3>Data</h3>
           <div className="row wrap">
-            <button
-              disabled={!conn || !!busy}
-              onClick={() =>
-                run('import', async () => {
-                  const r = await call<{ entries: { url: string; title: string; kind: 'paper' | 'blog' | null }[] }>('importDoc');
-                  const n = importEntries(r.entries);
-                  toast(n ? `Imported ${n} already-read entr${n === 1 ? 'y' : 'ies'} into Completed` : 'Everything in your doc is already here', 'ok');
-                })
-              }
-            >
-              {busy === 'import' ? 'Importing…' : 'Import already-read entries from doc'}
-            </button>
             <button disabled={!conn || !!busy} onClick={() => run('sync', () => syncNow())}>
               {busy === 'sync' ? 'Syncing…' : 'Sync now'}
             </button>
@@ -200,5 +216,89 @@ export function Settings({ onClose }: { onClose: () => void }) {
         </section>
       </div>
     </div>
+  );
+}
+
+/** Import already-read links into Completed: paste text from your doc (or pull it via the backend), review, import. */
+function ImportPanel({ fromBackend }: { fromBackend?: () => Promise<ImportEntry[]> }) {
+  const [text, setText] = useState('');
+  const [rows, setRows] = useState<(ImportEntry & { on: boolean; dup: boolean })[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const review = (entries: ImportEntry[]) =>
+    setRows(entries.map((e) => ({ ...e, dup: !!findByUrl(e.url), on: !findByUrl(e.url) })));
+
+  const chosen = rows?.filter((r) => r.on && !r.dup) ?? [];
+
+  return (
+    <section>
+      <h3>Import what you’ve already read</h3>
+      <p className="muted">
+        Open your notes doc, select all (Ctrl+A), copy, and paste it here. Every <code>link - Title</code> line becomes a finished card. Notes text is ignored. Nothing is sent to alphaXiv or changed in the doc.
+      </p>
+      <textarea
+        className="import-text"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setRows(null);
+        }}
+        placeholder={'Blogs I’ve Read\n1. https://… - A great post\nPapers I’ve Read\n1. https://www.alphaxiv.org/abs/… - Title'}
+      />
+      <div className="row wrap">
+        <button disabled={!text.trim()} onClick={() => review(parseNotesText(text))}>
+          Find links
+        </button>
+        {fromBackend && (
+          <button
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                review(await fromBackend());
+              } catch (e) {
+                toast((e as Error).message, 'err');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? 'Reading doc…' : 'Read straight from the doc (backend)'}
+          </button>
+        )}
+      </div>
+      {rows && (
+        <div className="import-review">
+          {!rows.length && <p className="muted">No links found.</p>}
+          {rows.map((r, i) => (
+            <label key={r.url} className={`import-row ${r.dup ? 'dup' : ''}`}>
+              <input
+                type="checkbox"
+                checked={r.on && !r.dup}
+                disabled={r.dup}
+                onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, on: e.target.checked } : x)))}
+              />
+              <span className={`chip ${r.kind === 'blog' ? 'blog' : ''}`}>{r.kind === 'blog' ? 'Blog' : 'Paper'}</span>
+              <span className="import-title">{r.title || r.url}</span>
+              {r.dup && <span className="muted small-inline">already here</span>}
+            </label>
+          ))}
+          {rows.length > 0 && (
+            <button
+              className="primary"
+              disabled={!chosen.length}
+              onClick={() => {
+                const n = importEntries(chosen);
+                toast(`Imported ${n} into Completed — click “Set date” there to record when you read each`, 'ok', undefined, 5000);
+                setRows(null);
+                setText('');
+              }}
+            >
+              Import {chosen.length} into Completed
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

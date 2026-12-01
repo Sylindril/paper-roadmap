@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { iso, relDay, todayISO, addDays } from '../lib/dates';
+import { DatePick } from './DatePick';
 import { faviconOf, hostOf, readUrl } from '../lib/links';
-import { setStatus, useData, useSync } from '../lib/store';
+import { finishedItems, setDoneDate, setStatus, useData, useSync } from '../lib/store';
 import type { Item } from '../lib/types';
 import { Check, Doc, Search, Undo } from './icons';
 
@@ -15,9 +16,7 @@ export function Completed() {
 
   const done = useMemo(
     () =>
-      Object.values(data.items)
-        .filter((i) => !i.deleted && i.status === 'done')
-        .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)),
+      finishedItems(data.items).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)),
     [data.items],
   );
 
@@ -49,7 +48,7 @@ export function Completed() {
   const groups = useMemo(() => {
     const g: { label: string; items: Item[] }[] = [];
     for (const it of shown) {
-      const label = it.imported ? 'Imported from your notes' : relDay(it.doneAt ?? it.updatedAt);
+      const label = it.imported ? 'From your notes — set the date you read it' : relDay(it.doneAt ?? it.updatedAt);
       const last = g.at(-1);
       if (last?.label === label) last.items.push(it);
       else g.push({ label, items: [it] });
@@ -95,7 +94,7 @@ export function Completed() {
           <h4>{g.label}</h4>
           <div className="done-list">
             {g.items.map((it) => (
-              <a key={it.id} className={`done-row kind-${it.kind}`} href={readUrl(it)} target="_blank" rel="noopener">
+              <div key={it.id} className={`done-row kind-${it.kind}`} onClick={() => window.open(readUrl(it), '_blank', 'noopener')} title={it.summary || it.url}>
                 <span className="done-check">
                   <Check width={12} height={12} strokeWidth={3} />
                 </span>
@@ -103,12 +102,20 @@ export function Completed() {
                 {it.kind === 'blog' && <img className="favicon" src={faviconOf(it.url)} alt="" loading="lazy" />}
                 <span className="done-title">{it.title}</span>
                 <span className="done-meta">{it.authors || it.site || hostOf(it.url)}</span>
+                <DatePick
+                  className={`done-date ${it.imported ? 'unset' : ''}`}
+                  value={iso(new Date(it.doneAt ?? Date.now()))}
+                  onChange={(d) => setDoneDate(it.id, d)}
+                  title="Change the date you finished this"
+                >
+                  {it.imported ? 'Set date' : new Date(it.doneAt ?? Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                </DatePick>
                 {sync.docUrl && (
                   <span
                     className="row-btn"
                     title="Open your notes"
                     onClick={(e) => {
-                      e.preventDefault();
+                      e.stopPropagation();
                       window.open(sync.docUrl, '_blank', 'noopener');
                     }}
                   >
@@ -119,13 +126,13 @@ export function Completed() {
                   className="row-btn"
                   title="Not done after all — move back to today as Reading"
                   onClick={(e) => {
-                    e.preventDefault();
+                    e.stopPropagation();
                     setStatus(it.id, 'reading');
                   }}
                 >
                   <Undo width={14} height={14} />
                 </span>
-              </a>
+              </div>
             ))}
           </div>
         </section>

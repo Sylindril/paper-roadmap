@@ -4,19 +4,22 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { addDays, dayIdOf, todayISO } from '../lib/dates';
 import { faviconOf, hostOf, readUrl } from '../lib/links';
-import { deleteItem, moveTo, patchItem, refreshPreview, retryEffect, setStatus, toast, useFlash } from '../lib/store';
+import { addPart, deleteItem, mergeParts, moveTo, patchItem, refreshPreview, retryEffect, setStatus, splitItem, toast, useFlash } from '../lib/store';
 import type { Flags, Item } from '../lib/types';
-import { Arrow, Check, External, More, Pencil, Refresh, Trash } from './icons';
+import { DatePick } from './DatePick';
+import { Arrow, Calendar, Check, External, Merge, More, Pencil, Plus, Refresh, Split, Trash } from './icons';
 
 interface CardProps {
   item: Item;
+  /** "Part 2/3" when this paper is split across days */
+  partLabel?: string;
   flags?: Flags;
   connected: boolean;
   overlay?: boolean;
   ghost?: boolean;
 }
 
-export const Card = memo(function Card({ item, flags, connected, overlay, ghost }: CardProps) {
+export const Card = memo(function Card({ item, partLabel, flags, connected, overlay, ghost }: CardProps) {
   const [completing, setCompleting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -39,7 +42,7 @@ export const Card = memo(function Card({ item, flags, connected, overlay, ghost 
     setCompleting(true);
     setTimeout(() => {
       setStatus(item.id, 'done');
-      toast(`Finished “${item.title}” 🎉`, 'ok', { label: 'Undo', run: () => setStatus(item.id, 'reading') });
+      toast(partLabel ? `Finished ${partLabel.toLowerCase()} of “${item.title}”` : `Finished “${item.title}” 🎉`, 'ok', { label: 'Undo', run: () => setStatus(item.id, 'reading') });
     }, 520);
   };
 
@@ -89,6 +92,7 @@ export const Card = memo(function Card({ item, flags, connected, overlay, ghost 
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
+              e.stopPropagation(); // keep Enter/Space from starting a keyboard drag
               if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
               if (e.key === 'Escape') setEditing(false);
             }}
@@ -101,7 +105,25 @@ export const Card = memo(function Card({ item, flags, connected, overlay, ghost 
         ) : (
           <div className="card-title">{item.title}</div>
         )}
-        {sub && <div className="card-sub">{sub}</div>}
+        {sub && !partLabel && <div className="card-sub">{sub}</div>}
+        {partLabel && (
+          <div className="part-row">
+            <span className="part-badge">{partLabel}</span>
+            <input
+              className="part-note"
+              placeholder="what this part covers…"
+              defaultValue={item.partNote ?? ''}
+              key={item.partNote ?? ''}
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation(); // keep Enter/Space from starting a keyboard drag
+                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+              }}
+              onBlur={(e) => e.target.value !== (item.partNote ?? '') && patchItem(item.id, { partNote: e.target.value })}
+            />
+          </div>
+        )}
         {connected && <SyncBadges item={item} flags={flags} />}
       </div>
 
@@ -119,7 +141,7 @@ export const Card = memo(function Card({ item, flags, connected, overlay, ghost 
       >
         <More />
       </button>
-      {menu && createPortal(<CardMenu item={item} pos={menu} onClose={() => setMenu(null)} onRename={() => setEditing(true)} />, document.body)}
+      {menu && createPortal(<CardMenu item={item} split={!!partLabel} pos={menu} onClose={() => setMenu(null)} onRename={() => setEditing(true)} />, document.body)}
     </div>
   );
 });
@@ -147,7 +169,7 @@ function SyncBadges({ item, flags }: { item: Item; flags?: Flags }) {
   );
 }
 
-function CardMenu({ item, pos, onClose, onRename }: { item: Item; pos: { x: number; y: number }; onClose: () => void; onRename: () => void }) {
+function CardMenu({ item, split, pos, onClose, onRename }: { item: Item; split: boolean; pos: { x: number; y: number }; onClose: () => void; onRename: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const h = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && onClose();
@@ -191,10 +213,42 @@ function CardMenu({ item, pos, onClose, onRename }: { item: Item; pos: { x: numb
           <Arrow /> Move to Tomorrow
         </button>
       )}
+      <DatePick
+        className="menu-date"
+        value={item.dayId ? item.dayId.slice(2) : t}
+        title="Schedule for a specific date"
+        onChange={(d) => {
+          moveTo(item.id, dayIdOf(d));
+          onClose();
+        }}
+      >
+        <Calendar /> Schedule for a date…
+      </DatePick>
       {item.dayId !== null && (
         <button onClick={act(() => moveTo(item.id, null))}>
-          <Arrow /> Back to Backlog
+          <Arrow /> Back to unsorted pile
         </button>
+      )}
+      <div className="menu-sep" />
+      {split ? (
+        <>
+          <button onClick={act(() => addPart(item.id))}>
+            <Plus /> Add another part
+          </button>
+          <button onClick={act(() => mergeParts(item.id))}>
+            <Merge /> Merge parts back into one card
+          </button>
+        </>
+      ) : (
+        <div className="menu-split">
+          <Split /> Split across
+          {[2, 3, 4, 5].map((n) => (
+            <button key={n} onClick={act(() => splitItem(item.id, n))} title={`Split into ${n} parts on ${n} consecutive days`}>
+              {n}
+            </button>
+          ))}
+          days
+        </div>
       )}
       <div className="menu-sep" />
       {item.status === 'queued' ? (
@@ -210,7 +264,7 @@ function CardMenu({ item, pos, onClose, onRename }: { item: Item; pos: { x: numb
       </button>
       <div className="menu-sep" />
       <button className="danger" onClick={act(() => deleteItem(item.id))}>
-        <Trash /> Remove from roadmap
+        <Trash /> {split && !item.groupId ? 'Remove (all parts)' : split ? 'Remove this part' : 'Remove from roadmap'}
       </button>
     </div>
   );

@@ -4,17 +4,36 @@ import { Completed } from './components/Completed';
 import { Check, Doc, External, Gear } from './components/icons';
 import { Roadmap } from './components/Roadmap';
 import { Settings } from './components/Settings';
-import { readConnectHash, setConn } from './lib/api';
-import { dayIdOf, todayISO } from './lib/dates';
+import { readConnectHash, readHashPayload, setConn } from './lib/api';
+import { addDays, dayIdOf, todayISO } from './lib/dates';
 import { readUrl } from './lib/links';
-import { addLinks, connectionChanged, dismissToast, setStatus, syncNow, toast, useData, useSync, useToasts } from './lib/store';
+import { addLinks, connectionChanged, finishedItems, dismissToast, importEntries, setDocUrl, setStatus, syncNow, toast, useData, useSync, useToasts, type ImportEntry } from './lib/store';
 
 type Tab = 'roadmap' | 'completed';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>(() => (location.hash === '#completed' ? 'completed' : 'roadmap'));
   const [settings, setSettings] = useState(false);
-  const [dest, setDest] = useState<Dest>(() => dayIdOf(todayISO()));
+  // Where new links go; remembered per browser. Default: the unsorted pile.
+  const [dest, setDestState] = useState<Dest>(() => {
+    try {
+      const v = localStorage.getItem('paper-roadmap:dest');
+      if (v === 'today') return dayIdOf(todayISO());
+      if (v === 'tomorrow') return dayIdOf(addDays(todayISO(), 1));
+      return null;
+    } catch {
+      return null;
+    }
+  });
+  const setDest = (d: Dest) => {
+    setDestState(d);
+    try {
+      const t = todayISO();
+      localStorage.setItem('paper-roadmap:dest', d === dayIdOf(t) ? 'today' : d === dayIdOf(addDays(t, 1)) ? 'tomorrow' : 'pile');
+    } catch {
+      /* ignore */
+    }
+  };
   const input = useRef<HTMLInputElement>(null);
   const data = useData();
   const sync = useSync();
@@ -27,6 +46,14 @@ export default function App() {
       setConn(c);
       connectionChanged();
       toast('Connected to your backend', 'ok');
+    }
+    // One-click import: …/#import=<base64 {entries, docUrl}>
+    const imp = readHashPayload<{ entries?: ImportEntry[]; docUrl?: string }>('import');
+    if (imp) {
+      if (imp.docUrl && imp.docUrl.startsWith('https://docs.google.com/')) setDocUrl(imp.docUrl);
+      const n = importEntries(imp.entries ?? []);
+      toast(n ? `Imported ${n} finished read${n === 1 ? '' : 's'} into Completed` : 'Everything in that import is already here', 'ok', undefined, 5000);
+      if (n) setTab('completed');
     }
   }, []);
 
@@ -60,10 +87,21 @@ export default function App() {
   }, [dest]);
 
   const reading = useMemo(
-    () => Object.values(data.items).filter((i) => !i.deleted && i.status === 'reading').sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0)),
+    () => {
+      const seen = new Set<string>();
+      return Object.values(data.items)
+        .filter((i) => !i.deleted && i.status === 'reading')
+        .sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))
+        .filter((i) => {
+          const k = i.groupId ?? i.id;
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+    },
     [data.items],
   );
-  const doneCount = useMemo(() => Object.values(data.items).filter((i) => !i.deleted && i.status === 'done').length, [data.items]);
+  const doneCount = useMemo(() => finishedItems(data.items).length, [data.items]);
 
   return (
     <div className="app">

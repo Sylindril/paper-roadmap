@@ -32,16 +32,21 @@ export function connectLink(c: Conn): string {
   return `${location.origin}${location.pathname}#connect=${enc}`;
 }
 
-export function readConnectHash(): Conn | null {
-  const m = /#connect=([^&]+)/.exec(location.hash);
+/** Reads (and clears) a base64-JSON payload from the URL hash, e.g. #connect=… or #import=… */
+export function readHashPayload<T>(key: string): T | null {
+  const m = new RegExp(`#${key}=([^&]+)`).exec(location.hash);
   if (!m) return null;
+  history.replaceState(null, '', location.pathname + location.search);
   try {
-    const c = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
-    history.replaceState(null, '', location.pathname + location.search);
-    return c?.url && c?.token ? c : null;
+    return JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
   } catch {
     return null;
   }
+}
+
+export function readConnectHash(): Conn | null {
+  const c = readHashPayload<Conn>('connect');
+  return c?.url && c?.token ? c : null;
 }
 
 export class NotConnected extends Error {

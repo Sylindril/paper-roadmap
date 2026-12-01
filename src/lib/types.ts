@@ -26,6 +26,11 @@ export interface Item {
   imported?: boolean;
   updatedAt: number;
   deleted?: boolean;
+  /** Split reading: extra parts point at the original card (part 1) via groupId. */
+  groupId?: string;
+  part?: number;
+  /** e.g. "§1–3" — what this part covers */
+  partNote?: string;
 }
 
 export interface Day {

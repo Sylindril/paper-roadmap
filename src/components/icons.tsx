@@ -17,6 +17,22 @@ export const Check = (p: SVGProps<SVGSVGElement>) => (
     <path d="M5 12.5l4.2 4.2L19 7" />
   </svg>
 );
+export const Calendar = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
+    <path d="M3.5 10h17M8 3v4M16 3v4" />
+  </svg>
+);
+export const Split = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M12 4v5M12 9l-6 6v5M12 9l6 6v5" />
+  </svg>
+);
+export const Merge = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M6 4v5l6 6v5M18 4v5l-6 6" />
+  </svg>
+);
 export const Plus = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <path d="M12 5v14M5 12h14" />

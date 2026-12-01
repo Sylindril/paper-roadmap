@@ -84,3 +84,36 @@ export function fallbackTitle(url: string): string {
     return url;
   }
 }
+
+/**
+ * Parses text copied out of a notes doc ("<link> - Title" lines under "Blogs/Papers I've Read"
+ * headings) into import candidates. Lines without links only switch the current section.
+ */
+export function parseNotesText(text: string): { url: string; title: string; kind: Kind }[] {
+  let section: Kind | null = null;
+  const out: { url: string; title: string; kind: Kind }[] = [];
+  const seen = new Set<string>();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = /https?:\/\/[^\s<>"'`)\]]+/.exec(line);
+    if (!m) {
+      const header = line.length < 50;
+      if (header && /^\W*papers?\b|\bpapers?\s+i\b|\bpapers?\s+i[’']ve\b/i.test(line)) section = 'paper';
+      else if (header && /^\W*(blogs?|posts?|articles?)\b|\b(blogs?|posts?)\s+i\b|\b(blogs?|posts?)\s+i[’']ve\b/i.test(line)) section = 'blog';
+      continue;
+    }
+    const url = m[0].replace(/[.,;:!?>]+$/, '');
+    const key = linkKey(url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const title = line
+      .replace(m[0], '')
+      .replace(/[<>✅]/g, '')
+      .replace(/^\s*(\d+[.)]|[-*•])\s*/, '')
+      .replace(/^\s*[-–—:|]+\s*/, '')
+      .trim();
+    out.push({ url, title, kind: arxivIdOf(url) ? 'paper' : section ?? detectKind(url) });
+  }
+  return out;
+}
