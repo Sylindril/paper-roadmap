@@ -10,6 +10,8 @@ export const EXPECTED_BACKEND = Number(/BACKEND_VERSION = (\d+)/.exec(backendScr
 interface PingResult {
   doc?: { url: string };
   alphaxiv?: boolean;
+  docWrites?: boolean;
+  server?: string;
   version?: number;
 }
 
@@ -45,7 +47,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const connect = () =>
     run('connect', async () => {
       const c = { url: url.trim(), token: token.trim() };
-      if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(c.url)) throw new Error('That doesn’t look like an Apps Script web-app URL (https://script.google.com/macros/s/…/exec).');
+      if (!/^https?:\/\//.test(c.url)) throw new Error('Paste the Apps Script web-app URL (https://script.google.com/macros/s/…/exec) or your tailnet server (https://<mac>.ts.net/api).');
+      if (location.protocol === 'https:' && c.url.startsWith('http:')) throw new Error('This page is HTTPS, so the backend must be HTTPS too (use tailscale serve).');
       const r = await call<PingResult>('ping', {}, c);
       setConn(c);
       setPing(r);
@@ -93,11 +96,11 @@ export function Settings({ onClose }: { onClose: () => void }) {
           {outdated && <div className="callout warn">Your backend script is older than this app (v{sync.backendVersion} &lt; v{EXPECTED_BACKEND}). Copy the script below, paste it over Code.gs and redeploy a new version.</div>}
           <label>
             Web app URL
-            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/…/exec" spellCheck={false} />
+            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/…/exec  or  https://<mac>.ts.net/api" spellCheck={false} />
           </label>
           <label>
             Token
-            <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="from the setup() log" spellCheck={false} type="password" />
+            <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="from the setup() log (anything for the tailnet server)" spellCheck={false} type="password" />
           </label>
           <div className="row">
             <button className="primary" onClick={connect} disabled={!url || !token || !!busy}>
@@ -124,7 +127,16 @@ export function Settings({ onClose }: { onClose: () => void }) {
                   </a>
                 )}
               </li>
-              {ping && <li className={ping.alphaxiv ? 'ok' : 'warn'}>{ping.alphaxiv ? 'alphaXiv API key set' : 'alphaXiv key missing — set ALPHAXIV_API_KEY and re-run setup()'}</li>}
+              {ping && (
+                <li className={ping.alphaxiv ? 'ok' : 'warn'}>
+                  {ping.alphaxiv ? 'alphaXiv API key set' : ping.server === 'tailnet' ? 'alphaXiv key missing — add "alphaxivApiKey" to ~/.paper-roadmap/config.json on the server' : 'alphaXiv key missing — set ALPHAXIV_API_KEY and re-run setup()'}
+                </li>
+              )}
+              {ping?.server === 'tailnet' && (
+                <li className={ping.docWrites ? 'ok' : 'warn'}>
+                  {ping.docWrites ? 'Doc writing via Apps Script' : 'Doc writing off — add appsScriptUrl/appsScriptToken to the server config to enable'}
+                </li>
+              )}
             </ul>
           )}
           {sync.mode === 'error' && conn && <div className="callout err">Last sync failed: {sync.error}</div>}

@@ -149,8 +149,8 @@ export const Card = memo(function Card({ item, partLabel, flags, connected, over
 function SyncBadges({ item, flags }: { item: Item; flags?: Flags }) {
   const ax = flags?.alphaxiv;
   const doc = flags?.doc;
-  const axTone = !item.arxivId ? null : ax === 'error' ? 'err' : ax ? 'ok' : 'wait';
-  const docTone = item.status === 'queued' ? null : doc === 'error' ? 'err' : doc ? 'ok' : 'wait';
+  const axTone = !item.arxivId || ax === 'off' ? null : ax === 'error' ? 'err' : ax ? 'ok' : 'wait';
+  const docTone = item.status === 'queued' || doc === 'off' ? null : doc === 'error' ? 'err' : doc ? 'ok' : 'wait';
   if (!axTone && !docTone) return null;
   const axText: Record<string, string> = { want: 'Want to read', reading: 'Reading', completed: 'Completed' };
   return (

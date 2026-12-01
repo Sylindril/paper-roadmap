@@ -104,6 +104,12 @@ const ACTIONS = {
 
   importDoc: () => ({ entries: importDoc_() }),
 
+  /** Doc-only effect — used when the tailnet server owns sync/alphaXiv and only needs the doc edited. */
+  docEffect: (req) => {
+    try { return { doc: docEffect_(req.item, req.effect), docError: '' }; }
+    catch (e) { return { doc: 'error', docError: String(e.message).slice(0, 240) }; }
+  },
+
   alphaxivDebug: () => {
     props_().deleteProperty('AX_FOLDERS');
     const r = axTool_('list_library', {});

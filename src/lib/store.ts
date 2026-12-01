@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { call, fetchPreview, getConn } from './api';
+import { call, fetchPreview, getConn, setConn } from './api';
 import { addDays, dayIdOf, todayISO } from './dates';
 import { arxivIdOf, detectKind, extractUrls, fallbackTitle, linkKey } from './links';
 import type { Data, Day, Effect, Flags, Item, Status } from './types';
@@ -684,7 +684,22 @@ export function setDocUrl(url: string | undefined) {
   setSync({ docUrl: url || undefined });
 }
 
+/** When the app is served by the tailnet server (server/server.mjs), connect to it automatically. */
+async function autoConnectSameOrigin() {
+  if (getConn() || location.hostname.endsWith('github.io')) return;
+  try {
+    const r = await fetch('./api/ping', { cache: 'no-store' });
+    const j = await r.json();
+    if (j?.app !== 'paper-roadmap') return;
+    setConn({ url: new URL('./api', location.href).href, token: 'tailnet' });
+    connectionChanged();
+  } catch {
+    /* plain static hosting — stay local */
+  }
+}
+
 export function boot() {
+  void autoConnectSameOrigin();
   // Ask the browser not to evict our storage — your roadmap lives here until a backend is connected.
   void navigator.storage?.persist?.().catch(() => undefined);
   ensureDay(todayISO());

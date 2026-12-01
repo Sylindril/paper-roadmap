@@ -54,3 +54,19 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build
 ```
+
+## Self-hosting on your tailnet (shared data on every device)
+
+`server/server.mjs` is a zero-dependency Node server. It serves the app and the same `/api` as the Apps Script backend, keeping state in `~/.paper-roadmap/state.json` with daily backups. Each device opens one HTTPS URL on your tailnet and sees the same roadmap. The app connects to it automatically.
+
+On a Mac that stays on:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Sylindril/paper-roadmap/main/server/install-mac.sh | bash
+```
+
+The script installs Node into `~/.local/node`, clones the repo, registers a launchd agent and runs `tailscale serve`. The site is then at `https://<mac>.<tailnet>.ts.net`. Every 5 minutes the server pulls the latest `main` and rebuilds, and it restarts itself if the server code changed.
+
+Optional `~/.paper-roadmap/config.json` keys: `alphaxivApiKey`, `docUrl`, `appsScriptUrl` + `appsScriptToken` (the server forwards doc edits to the Apps Script backend), `token`, `autoUpdate`.
+
+To move links you added on another copy, such as the github.io page: open ⚙ Settings there and connect to `https://<mac>.<tailnet>.ts.net/api` with any token. Your local links upload, and from then on both copies stay in sync.
