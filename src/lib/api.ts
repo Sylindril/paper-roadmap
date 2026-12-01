@@ -1,0 +1,89 @@
+import type { Meta } from './types';
+
+export interface Conn {
+  url: string;
+  token: string;
+}
+
+const LS_CONN = 'paper-roadmap:conn';
+
+export function getConn(): Conn | null {
+  try {
+    const c = JSON.parse(localStorage.getItem(LS_CONN) || 'null');
+    return c?.url && c?.token ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setConn(c: Conn | null) {
+  try {
+    if (c) localStorage.setItem(LS_CONN, JSON.stringify(c));
+    else localStorage.removeItem(LS_CONN);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** "#connect=…" links let another machine pick up the backend URL + token in one click. */
+export function connectLink(c: Conn): string {
+  const enc = btoa(unescape(encodeURIComponent(JSON.stringify(c))));
+  return `${location.origin}${location.pathname}#connect=${enc}`;
+}
+
+export function readConnectHash(): Conn | null {
+  const m = /#connect=([^&]+)/.exec(location.hash);
+  if (!m) return null;
+  try {
+    const c = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+    history.replaceState(null, '', location.pathname + location.search);
+    return c?.url && c?.token ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+export class NotConnected extends Error {
+  constructor() {
+    super('Backend not connected');
+  }
+}
+
+/**
+ * Apps Script web apps accept a "simple" POST (text/plain, no custom headers), which avoids a CORS
+ * preflight; the final redirected response carries Access-Control-Allow-Origin: *.
+ */
+export async function call<T = Record<string, unknown>>(action: string, payload: Record<string, unknown> = {}, conn = getConn()): Promise<T> {
+  if (!conn) throw new NotConnected();
+  const res = await fetch(conn.url, {
+    method: 'POST',
+    body: JSON.stringify({ token: conn.token, action, ...payload }),
+  });
+  if (!res.ok) throw new Error(`Backend HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || 'Backend error');
+  return data as T;
+}
+
+export async function fetchPreview(url: string): Promise<Meta> {
+  if (getConn()) {
+    try {
+      const r = await call<{ meta: Meta }>('preview', { url });
+      if (r.meta?.title) return r.meta;
+    } catch {
+      /* fall through to the public preview service */
+    }
+  }
+  const res = await fetch(`https://api.microlink.io/?url=${encodeURIComponent(url)}`);
+  const j = await res.json();
+  if (j.status !== 'success') return {};
+  const d = j.data || {};
+  return {
+    title: d.title || undefined,
+    summary: d.description || undefined,
+    image: d.image?.url || undefined,
+    site: d.publisher || undefined,
+    authors: d.author || undefined,
+    published: d.date ? String(d.date).slice(0, 10) : undefined,
+  };
+}
