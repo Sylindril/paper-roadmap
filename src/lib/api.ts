@@ -1,3 +1,4 @@
+import { arxivIdOf } from './links';
 import type { Meta } from './types';
 
 export interface Conn {
@@ -69,9 +70,29 @@ export async function fetchPreview(url: string): Promise<Meta> {
   if (getConn()) {
     try {
       const r = await call<{ meta: Meta }>('preview', { url });
-      if (r.meta?.title) return r.meta;
+      if (r.meta?.title && !/^arXiv \d/.test(r.meta.title)) return r.meta;
     } catch {
       /* fall through to the public preview service */
+    }
+  }
+  const arxivId = arxivIdOf(url);
+  if (arxivId) {
+    // Hugging Face's paper index allows browser (CORS) requests; arXiv's own API doesn't.
+    try {
+      const r = await fetch(`https://huggingface.co/api/papers/${arxivId}`);
+      if (r.ok) {
+        const p = await r.json();
+        const names: string[] = (p.authors ?? []).map((a: { name?: string }) => a.name).filter(Boolean);
+        return {
+          title: p.title?.replace(/\s+/g, ' ').trim(),
+          authors: names.length > 3 ? `${names.slice(0, 3).join(', ')} et al.` : names.join(', '),
+          summary: p.summary?.replace(/\s+/g, ' ').trim().slice(0, 320),
+          published: p.publishedAt?.slice(0, 10),
+          site: 'arXiv',
+        };
+      }
+    } catch {
+      /* fall through */
     }
   }
   const res = await fetch(`https://api.microlink.io/?url=${encodeURIComponent(url)}`);
